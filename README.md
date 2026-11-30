@@ -28,6 +28,7 @@ Each step opens on its picture and waits. Nothing plays until you start it, so y
 | **I** or the **ⓘ** button | Show or hide the details for this step (the facts and numbers behind it) |
 | **Esc** | Close the details |
 | **PL** button | Opens this repo |
+| **Star on GitHub** button | Appears after the last step has played. Opens this repo so you can star it. |
 
 Tips for presenting:
 

@@ -93,6 +93,14 @@ footer{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-item
 .ibtn[aria-expanded=true]{border-color:var(--cy);color:var(--cy)}
 .pl{width:26px;height:26px;border-radius:50%;border:1px solid var(--mute);color:var(--mute);font:700 10.5px/24px system-ui,-apple-system,'Segoe UI',sans-serif;letter-spacing:.5px;text-align:center;text-decoration:none;margin-left:8px;opacity:.75;box-sizing:border-box}
 .pl:hover,.pl:focus-visible{border-color:var(--cy);color:var(--cy);opacity:1}
+.star{display:inline-flex;align-items:stretch;height:26px;border:1px solid var(--mute);border-radius:6px;overflow:hidden;color:var(--ink);text-decoration:none;font:600 12px/24px system-ui,-apple-system,'Segoe UI',sans-serif;margin-right:8px;animation:starIn .8s ease both}
+.star[hidden]{display:none}
+.star span{padding:0 10px;display:flex;align-items:center;gap:5px}
+.star .sc{border-left:1px solid var(--mute);color:var(--mute);font-weight:600}
+.star .sc:empty{display:none}
+.star svg{width:14px;height:14px;fill:#e3b341}
+.star:hover,.star:focus-visible{border-color:#e3b341}
+@keyframes starIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 .info{position:absolute;left:16px;bottom:16px;max-width:min(680px,calc(100% - 32px));background:rgba(6,18,38,.96);border:1px solid var(--line);border-radius:14px;padding:16px 18px;font-size:16px;line-height:1.5;box-shadow:0 10px 30px rgba(0,0,0,.4);z-index:4}
 .info strong{color:var(--cy);font-weight:600}
 .info em{font-style:normal;color:var(--wait);font-weight:600}
@@ -122,7 +130,7 @@ svg text{font-family:Inter,system-ui,sans-serif}
   </main>
   <footer>
     <div class="tl" id="tl"></div>
-    <div class="keys"><span class="lg"><i style="background:var(--cy)"></i>GPU working<i style="background:var(--wait)"></i>Waiting on network</span><button type="button" id="bInfo" class="ibtn" aria-label="Show details about this step" aria-expanded="false">i</button><a class="pl" href="https://github.com/pl247/scale_up_networking" target="_blank" rel="noopener" title="Source on GitHub" aria-label="Source code on GitHub">PL</a></div>
+    <div class="keys"><span class="lg"><i style="background:var(--cy)"></i>GPU working<i style="background:var(--wait)"></i>Waiting on network</span><a class="star" id="star" hidden href="https://github.com/pl247/scale_up_networking" target="_blank" rel="noopener" title="Found this useful? Star it on GitHub"><span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.75.75 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25z"/></svg>Star on GitHub</span><span class="sc" id="starCount"></span></a><button type="button" id="bInfo" class="ibtn" aria-label="Show details about this step" aria-expanded="false">i</button><a class="pl" href="https://github.com/pl247/scale_up_networking" target="_blank" rel="noopener" title="Source on GitHub" aria-label="Source code on GitHub">PL</a></div>
   </footer>
 </div>
 
@@ -648,6 +656,7 @@ function tick(now) {
       run.total += ph.hold ? 0 : ph.us; run.pi++; run.t = 0; run.h = 0;
       if (run.pi >= s.phases.length) {
         run.done = true; document.getElementById('toks').innerHTML = '';
+        if (cur === STEPS.length - 1) showStar();
         setGpus('idle');
         if (sw) sw.setAttribute('fill', '#123a66'); if (sg) sg.setAttribute('opacity', '0');
         svg.querySelectorAll('.sw18').forEach(r => r.setAttribute('fill', '#123a66'));
@@ -674,6 +683,18 @@ function tick(now) {
     }
   }
   requestAnimationFrame(tick);
+}
+
+// ---------- GitHub star button: appears once the last step has played
+let starShown = false;
+function showStar() {
+  if (starShown) return; starShown = true;
+  document.getElementById('star').hidden = false;
+  try {
+    fetch('https://api.github.com/repos/pl247/scale_up_networking').then(r => r.ok ? r.json() : null).then(d => {
+      if (d && typeof d.stargazers_count === 'number') document.getElementById('starCount').textContent = d.stargazers_count.toLocaleString();
+    }).catch(() => {});
+  } catch (e) {}
 }
 
 // ---------- controls
