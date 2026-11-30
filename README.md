@@ -11,7 +11,7 @@ It follows one layer of a model, split across GPUs, through each generation of h
 The whole demo is one file, `index.html`, with no build step and no install.
 
 - **Locally:** download or clone the repo and open `index.html` in a browser (Chrome, Edge, Safari or Firefox).
-- **Online:** if GitHub Pages is turned on for this repo, it runs at `https://pl247.github.io/scale_up_networking/`. To turn it on: **Settings → Pages → Build and deployment → Deploy from a branch → `main` / root**.
+- **Online:** [https://pl247.github.io/scale_up_networking/](https://pl247.github.io/scale_up_networking/)
 
 It works offline. If the web font can't load, it falls back to the system font.
 
