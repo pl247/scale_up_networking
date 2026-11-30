@@ -1,0 +1,701 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scale-Up Fabric Demo</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE work, a slow step-by-step stage demo
+   IDEA a whiteboard explanation that builds one layer at a time: two GPUs swapping results, then better paths, then a switch
+   PICTURE a schematic of a server (CPU, memory, PCIe switch, GPUs) with one data block travelling the path, pipes drawn to bandwidth
+   COLOUR deep navy ground, cyan = compute and NVLink, coral = waiting on the network, grey = PCIe
+   TYPE Inter 800 for figures, Inter for text
+   LAYOUT one full-width stage under a short title; details hidden behind a small i for the presenter */
+:root{color-scheme:dark;--bg:#061226;--panel:#0b1c38;--line:#1d3254;--ink:#eaf2fa;--mute:#93a6c0;--cy:#00b6f1;--wait:#ff6f59;--pci:#a3adbd}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+.app{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:12px;padding:16px max(2.5vw,16px,env(safe-area-inset-right,0px)) 14px max(2.5vw,16px,env(safe-area-inset-left,0px))}
+header{display:flex;align-items:baseline;gap:8px 18px;flex-wrap:wrap}
+h1{margin:0;font-size:clamp(22px,2.2vw,32px);font-weight:800;letter-spacing:-.02em;line-height:1.1}
+.stepno{color:var(--mute);font-weight:600;font-size:15px;white-space:nowrap}
+.dots{display:flex;gap:6px;margin-left:auto}
+.dots{gap:2px;opacity:.55}
+.dots button{width:18px;height:18px;padding:0;border:0;background:transparent;cursor:pointer;display:grid;place-items:center}
+.dots button::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--line)}
+.dots button[aria-current=true]::before{background:var(--cy)}
+.dots button.done::before{background:#3d6a99}
+main{display:grid;grid-template-columns:minmax(0,1fr);min-height:0}
+.stage{position:relative;border:1px solid var(--line);border-radius:14px;background:radial-gradient(110% 90% at 45% 35%,#0d2448 0%,var(--bg) 72%);min-height:0;overflow:hidden}
+.stage{display:grid;grid-template-columns:clamp(230px,21vw,320px) minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+.stage.noside{grid-template-columns:minmax(0,1fr)}
+.stage.noside .side{display:none}
+.stage svg{grid-column:-2/-1;grid-row:1;width:100%;height:100%;min-height:0}
+.side{grid-column:1;grid-row:1;padding:18px 12px 18px 20px;border-right:1px solid var(--line);overflow:auto;cursor:default}
+.steps{list-style:none;margin:12px 0 0;padding:0;font-size:clamp(14px,1.05vw,16px);line-height:1.4;color:var(--mute)}
+.steps li{padding:7px 0;border-top:1px solid #15294a}
+.steps li.now{color:var(--ink)}
+.steps li b{display:block;color:var(--ink);font-weight:700;font-variant-numeric:tabular-nums}
+.steps li.sum{color:var(--cy);font-weight:600}
+.steps li.sum i{font-style:normal;color:var(--wait)}
+.clock{display:flex;gap:14px;align-items:baseline;min-height:1.2em}
+.clock b{font-size:clamp(26px,2.6vw,40px);font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.clock span{color:var(--mute);font-size:15px}
+.slow{display:none;position:absolute;right:16px;top:16px;font-size:13px;color:var(--mute);border:1px solid var(--line);border-radius:20px;padding:4px 10px}
+.badge{flex-basis:100%;max-width:max-content;font-size:clamp(14px,1.15vw,17px);font-weight:600;color:var(--cy);background:rgba(0,182,241,.1);border:1px solid var(--cy);border-radius:24px;padding:7px 16px}
+.badge b{color:var(--ink);font-weight:700}
+aside{display:flex;flex-direction:column;gap:10px;min-height:0;overflow:auto}
+.ledger{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+.ledger h2{margin:0 0 4px;font-size:18px;font-weight:700}
+.ledger p{margin:0 0 8px;color:var(--mute);font-size:14px}
+.lrow{margin-top:8px}
+.lrow[hidden]{display:none}
+.lhead{display:flex;justify-content:space-between;gap:10px;font-size:14.5px;line-height:1.3}
+.lhead b{font-variant-numeric:tabular-nums;white-space:nowrap}
+.lbar{display:flex;height:12px;border-radius:5px;overflow:hidden;background:#132a4d;margin-top:5px}
+.lbar i{display:block;height:100%}
+.lsub{font-size:12.5px;color:var(--mute);margin-top:2px;font-variant-numeric:tabular-nums}
+.lrow.now .lhead span{color:var(--cy);font-weight:600}
+.key{display:flex;gap:14px;font-size:13px;color:var(--mute);flex-wrap:wrap}
+.key span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;background:var(--c);vertical-align:-1px}
+footer{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:end;min-height:4.6em}
+.tl{position:relative;height:64px}
+.lg{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--mute);margin-right:10px}
+.lg i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-left:8px}
+.tl .track{position:absolute;left:0;right:120px;top:18px;height:26px;border-radius:6px;background:#0e2140}
+.tl .seg{position:absolute;top:0;height:100%;border-radius:4px}
+.tl .lab{position:absolute;top:30px;font-size:13px;color:var(--mute);white-space:nowrap}
+.tl .tot{position:absolute;right:0;top:16px;font-size:clamp(15px,1.25vw,19px);font-weight:800;font-variant-numeric:tabular-nums}
+.tl .ghost{position:absolute;top:-6px;bottom:-6px;border-left:2px dashed var(--mute);opacity:.7}
+.tl .ghost span{position:absolute;top:-18px;left:4px;font-size:12px;color:var(--mute);white-space:nowrap}
+.log{list-style:none;margin:0;padding:0;font-size:clamp(15px,1.2vw,18px);line-height:1.45;color:var(--mute)}
+.log li.now{color:var(--ink)}
+.log li b{color:var(--ink);font-weight:700;font-variant-numeric:tabular-nums;margin-right:8px}
+.log li.sum{color:var(--cy);font-weight:600}
+.cap{font-size:clamp(18px,1.6vw,24px);line-height:1.4;max-width:70ch;min-height:2.8em}
+.cap strong{color:var(--cy);font-weight:600}
+.cap em{font-style:normal;color:var(--wait);font-weight:600}
+.note{font-size:13px;color:var(--mute);margin-top:6px}
+.ctl{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.ctl button{font:600 15px Inter,system-ui,sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 16px;min-height:44px;cursor:pointer}
+.ctl button.primary{background:var(--cy);border-color:var(--cy);color:#00131f}
+.ctl button:focus-visible,.dots button:focus-visible{outline:2px solid var(--cy);outline-offset:2px}
+.keys{font-size:13px;color:var(--mute);display:flex;align-items:center;gap:6px;flex-wrap:wrap;opacity:.7}
+.k{font:600 12px Inter,system-ui,sans-serif;color:var(--ink);background:transparent;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;padding:3px 8px;min-height:28px;cursor:pointer}
+.k:hover,.ibtn:hover{border-color:var(--cy)}
+.hint{margin-left:6px}
+.stage{cursor:pointer}
+.info{cursor:default}
+.ibtn{width:24px;height:24px;border-radius:50%;border:1px solid var(--mute);background:transparent;color:var(--mute);font:italic 700 13px Georgia,serif;cursor:pointer;margin-left:4px}
+.ibtn[aria-expanded=true]{border-color:var(--cy);color:var(--cy)}
+.pl{width:26px;height:26px;border-radius:50%;border:1px solid var(--mute);color:var(--mute);font:700 10.5px/24px system-ui,-apple-system,'Segoe UI',sans-serif;letter-spacing:.5px;text-align:center;text-decoration:none;margin-left:8px;opacity:.75;box-sizing:border-box}
+.pl:hover,.pl:focus-visible{border-color:var(--cy);color:var(--cy);opacity:1}
+.info{position:absolute;left:16px;bottom:16px;max-width:min(680px,calc(100% - 32px));background:rgba(6,18,38,.96);border:1px solid var(--line);border-radius:14px;padding:16px 18px;font-size:16px;line-height:1.5;box-shadow:0 10px 30px rgba(0,0,0,.4);z-index:4}
+.info strong{color:var(--cy);font-weight:600}
+.info em{font-style:normal;color:var(--wait);font-weight:600}
+.info .fine{margin:10px 0 0;font-size:13px;color:var(--mute)}
+.info[hidden]{display:none}
+kbd{font:600 12px Inter,system-ui,sans-serif;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:1px 6px;color:var(--ink)}
+svg text{font-family:Inter,system-ui,sans-serif}
+@media(max-height:780px) and (min-width:901px){.cap{font-size:18px}.ledger{padding:12px 14px}.lrow{margin-top:8px}}
+@media(max-width:900px){body{overflow:auto}.app{height:auto;min-height:100%}.stage{grid-template-columns:1fr;grid-template-rows:auto minmax(320px,60vh)}.stage svg{grid-column:1;grid-row:2}.side{border-right:0;border-bottom:1px solid var(--line)}footer{justify-content:flex-start}.dots{margin-left:0}}
+</style>
+</head>
+<body>
+
+
+<div class="app">
+  <header>
+    <h1 id="title"></h1>
+    <div class="badge" id="badge" hidden></div>
+  </header>
+  <main>
+    <div class="stage" id="stage">
+      <svg id="svg" viewBox="0 0 1200 760" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Diagram of GPUs exchanging data"></svg>
+      <div class="side" id="side"><div class="clock" id="clock"><b id="clk"></b><span id="phase" hidden></span></div><ol class="steps" id="steps"></ol></div>
+      <div class="slow" id="slow"></div>
+      <div class="info" id="info" hidden><div id="infoText"></div></div>
+    </div>
+  </main>
+  <footer>
+    <div class="tl" id="tl"></div>
+    <div class="keys"><span class="lg"><i style="background:var(--cy)"></i>GPU working<i style="background:var(--wait)"></i>Waiting on network</span><button type="button" id="bInfo" class="ibtn" aria-label="Show details about this step" aria-expanded="false">i</button><a class="pl" href="https://github.com/pl247/scale_up_networking" target="_blank" rel="noopener" title="Source on GitHub" aria-label="Source code on GitHub">PL</a></div>
+  </footer>
+</div>
+
+<script>
+{
+const C = {cy: '#00b6f1', cy2: '#7fe0ff', wait: '#ff6f59', pci: '#a3adbd', ink: '#eaf2fa', mute: '#93a6c0', box: '#10264a', line: '#2a4370'};
+const COMPUTE = 40;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+
+// ---------- geometry (viewBox 1200 x 760)
+const N = {
+  cpu: {x: 600, y: 130, w: 230, h: 96, t: 'CPU'},
+  dram: {x: 950, y: 130, w: 210, h: 96, t: 'Memory'},
+  sw: {x: 600, y: 360, w: 250, h: 76, t: 'PCIe switch'},
+  g0: {x: 300, y: 590, w: 250, h: 130, t: 'GPU 1', s: 'Holds half A'},
+  g1: {x: 900, y: 590, w: 250, h: 130, t: 'GPU 2', s: 'Holds half B'}
+};
+const P = {
+  g0top: {x: 300, y: 525}, g1top: {x: 900, y: 525}, swL: {x: 520, y: 398}, swR: {x: 680, y: 398},
+  swT: {x: 600, y: 322}, cpuB: {x: 600, y: 178}, cpuR: {x: 715, y: 130}, dramL: {x: 845, y: 130},
+  g0R: {x: 425, y: 590}, g1L: {x: 775, y: 590}
+};
+const QUAD = [{x: 300, y: 190}, {x: 900, y: 190}, {x: 300, y: 560}, {x: 900, y: 560}];
+const RING = Array.from({length: 8}, (_, i) => { const a = -Math.PI / 2 + i * Math.PI / 4; return {x: 600 + 430 * Math.cos(a), y: 360 + 255 * Math.sin(a)}; });
+const SWC = {x: 600, y: 360};
+// NVL72: 36 GPUs per side (2 columns x 18), 18 switch chips (2 columns x 9) in the middle
+const G72 = [], S18 = [];
+for (let i = 0; i < 72; i++) { const side = i < 36 ? 0 : 1, k = i % 36, col = k % 2, row = Math.floor(k / 2);
+  G72.push({x: side ? 940 + col * 110 : 150 + col * 110, y: 70 + row * 33}); }
+for (let j = 0; j < 18; j++) S18.push({x: 545 + (j % 2) * 110, y: 95 + Math.floor(j / 2) * 62});
+
+// ---------- drawing helpers
+function box(n, fs = 26) {
+  return `<rect x="${n.x - n.w / 2}" y="${n.y - n.h / 2}" width="${n.w}" height="${n.h}" rx="14" fill="${C.box}" stroke="${C.line}" stroke-width="2"/>
+    <text x="${n.x}" y="${n.y + (n.s ? -8 : 8)}" text-anchor="middle" font-size="${fs}" font-weight="700" fill="${C.ink}">${esc(n.t)}</text>
+    ${n.s ? `<text x="${n.x}" y="${n.y + 24}" text-anchor="middle" font-size="18" fill="${C.mute}">${esc(n.s)}</text>` : ''}`;
+}
+function pipe(a, b, w, color, label, lx, ly, anchor = 'middle') {
+  return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${color}" stroke-opacity=".3" stroke-width="${w}" stroke-linecap="round"/>
+    <line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${color}" stroke-width="2"/>
+    ${label ? `<text x="${lx}" y="${ly}" text-anchor="${anchor}" font-size="18" font-weight="600" fill="${color}">${esc(label)}</text>` : ''}`;
+}
+function gpu(n, sub) {
+  return `<rect class="gbody" x="${n.x - n.w / 2}" y="${n.y - n.h / 2}" width="${n.w}" height="${n.h}" rx="16" fill="${C.box}" stroke="${C.line}" stroke-width="2"/>
+    <text x="${n.x}" y="${n.y - 8}" text-anchor="middle" font-size="28" font-weight="800" fill="${C.ink}">${esc(n.t)}</text>
+    <text class="gsub" x="${n.x}" y="${n.y + 26}" text-anchor="middle" font-size="18" fill="${C.mute}">${esc(sub ?? n.s)}</text>`;
+}
+function smallGpu(p, i, w = 140, h = 72, fs = 22) {
+  return `<rect class="gbody" x="${p.x - w / 2}" y="${p.y - h / 2}" width="${w}" height="${h}" rx="12" fill="${C.box}" stroke="${C.line}" stroke-width="2"/>
+    ${fs ? `<text x="${p.x}" y="${p.y + fs * 0.35}" text-anchor="middle" font-size="${fs}" font-weight="800" fill="${C.ink}">GPU ${i + 1}</text>` : ''}`;
+}
+function corner(stage) {
+  const names = ['Layer 1', 'Layer 2', '\u22ee', 'Layer n'];
+  const bars = names.map((n, i) => {
+    const y = 96 + i * 38;
+    if (n === '\u22ee') return `<text x="165" y="${y + 22}" text-anchor="middle" font-size="24" fill="${C.mute}">${n}</text>`;
+    const hi = i === 3;
+    return `<rect x="100" y="${y}" width="130" height="30" rx="7" fill="${hi ? '#0a5f86' : C.box}" stroke="${hi ? C.cy : C.line}" stroke-width="1.5"/>
+      <text x="165" y="${y + 20}" text-anchor="middle" font-size="15" font-weight="700" fill="${C.ink}">${n}</text>`;
+  }).join('');
+  let g = '';
+  const split = stage >= 2;
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 6; c++) {
+    const left = c < 3;
+    g += `<rect x="${268 + c * 26 + (split && !left ? 10 : 0)}" y="${112 + r * 24}" width="22" height="20" rx="3" fill="${split ? (left ? '#0a5f86' : '#2c6b85') : '#0a5f86'}" stroke="${split && !left ? C.cy2 : C.cy}" stroke-opacity=".6"/>`;
+  }
+  return `<g id="corner" transform="translate(0,45)" opacity="${stage >= 3 ? .45 : 1}">
+    <text x="165" y="84" text-anchor="middle" font-size="18" font-weight="800" fill="${C.ink}">Model</text>${bars}
+    <text x="350" y="100" text-anchor="middle" font-size="15" font-weight="700" fill="${C.ink}">Layer n weights</text>
+    <g id="grid" opacity="${stage === 1 ? .15 : 1}">${g}</g>
+    ${split ? `<text x="307" y="228" text-anchor="middle" font-size="14" font-weight="700" fill="${C.cy}">Half A</text><text x="395" y="228" text-anchor="middle" font-size="14" font-weight="700" fill="${C.cy2}">Half B</text>` : ''}</g>`;
+}
+function server(extra = '', stage = 3) {
+  return `<rect x="70" y="40" width="1060" height="650" rx="22" fill="none" stroke="${C.line}" stroke-dasharray="6 8"/>
+    <text x="96" y="676" font-size="18" fill="${C.mute}">One server</text>
+    ${pipe(N.cpu, N.dram, 10, C.pci, '', 0, 0)}
+    ${pipe(P.cpuB, P.swT, 8, C.pci, 'PCIe', 620, 258, 'start')}
+    ${pipe(P.swL, P.g0top, 8, C.pci, 'PCIe x16 · 0.5 Tb/s', 365, 462, 'end')}
+    ${pipe(P.swR, P.g1top, 8, C.pci, 'PCIe x16 · 0.5 Tb/s', 835, 462, 'start')}
+    ${extra}${box(N.cpu)}${box(N.dram, 22)}${box(N.sw, 22)}${gpu(N.g0, stage >= 3 ? undefined : '')}${gpu(N.g1, stage >= 3 ? undefined : '')}
+    ${stage === 2 ? `<text class="reveal" opacity="0" x="300" y="616" text-anchor="middle" font-size="18" fill="${C.mute}">Holds half A</text><text class="reveal" opacity="0" x="900" y="616" text-anchor="middle" font-size="18" fill="${C.mute}">Holds half B</text>` : ''}
+    ${corner(stage)}`;
+}
+function matrix() {
+  let s = '';
+  for (let r = 0; r < 5; r++) for (let c = 0; c < 8; c++)
+    s += `<rect x="${360 + c * 60}" y="${95 + r * 36}" width="54" height="30" rx="4" fill="${c < 4 ? '#0a5f86' : '#2c6b85'}" stroke="${c < 4 ? C.cy : C.cy2}" stroke-opacity=".6"/>`;
+  return `<text x="600" y="76" text-anchor="middle" font-size="22" font-weight="700" fill="${C.ink}">One layer: its table of weights</text>
+    <g id="mat">${s}</g>
+    <line x1="600" y1="88" x2="600" y2="282" stroke="${C.wait}" stroke-width="3" stroke-dasharray="8 6"/>
+    <text x="480" y="312" text-anchor="middle" font-size="20" font-weight="700" fill="${C.cy}">Half A</text>
+    <text x="720" y="312" text-anchor="middle" font-size="20" font-weight="700" fill="${C.cy2}">Half B</text>
+`;
+}
+
+// ---------- tokens and moves
+const off = (p, dx, dy) => ({x: p.x + dx, y: p.y + dy});
+const A = {c: C.cy, t: '8 MB'}, B = {c: C.cy2, t: '8 MB'};
+const viaCpu1 = [P.g0top, P.swL, P.swT, P.cpuB, P.cpuR, P.dramL], viaCpu2 = [P.g1top, P.swR, P.swT, P.cpuB, P.cpuR, P.dramL];
+const back1 = [P.dramL, P.cpuR, P.cpuB, P.swT, P.swR, P.g1top], back2 = [P.dramL, P.cpuR, P.cpuB, P.swT, P.swL, P.g0top];
+const p2p1 = [P.g0top, P.swL, P.swR, P.g1top], p2p2 = [P.g1top, P.swR, P.swL, P.g0top];
+const nv1 = [off(P.g0R, 0, -20), off(P.g1L, 0, -20)], nv2 = [off(P.g1L, 0, 20), off(P.g0R, 0, 20)];
+function quadMoves(sum) {
+  const m = [];
+  for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) if (a !== b) {
+    const dx = QUAD[b].x - QUAD[a].x, dy = QUAD[b].y - QUAD[a].y, L = Math.hypot(dx, dy), nx = -dy / L * 16, ny = dx / L * 16;
+    m.push({path: [off(QUAD[a], nx, ny), off(QUAD[b], nx, ny)], tok: sum ? {c: '#ffffff', t: '2 MB'} : {c: C.cy, t: '2 MB'}, small: true});
+  }
+  return m;
+}
+const E = i => ({x: SWC.x + 0.33 * (RING[i].x - SWC.x), y: SWC.y + 0.33 * (RING[i].y - SWC.y)});
+const HG = [0, 1, 2, 3, 4, 5, 6, 7].map(i => ({x: 210 + (i % 4) * 260, y: i < 4 ? 130 : 630}));
+const HS = [{x: 410, y: 380}, {x: 790, y: 380}];
+function hgxView(s) {
+  const lines = HG.map(g => HS.map(sw => pipe(g, sw, 16, C.cy, '', 0, 0)).join('')).join('');
+  const sws = HS.map((sw, k) => `<rect class="hsw" x="${sw.x - 130}" y="${sw.y - 50}" width="260" height="100" rx="16" fill="#123a66" stroke="${C.cy}" stroke-width="2"/>
+    <text class="hswt" x="${sw.x}" y="${sw.y + (s.sharp ? -6 : 9)}" text-anchor="middle" font-size="26" font-weight="800" fill="${C.ink}">NVSwitch ${k + 1}</text>
+    ${s.sharp ? `<text x="${sw.x}" y="${sw.y + 26}" text-anchor="middle" font-size="18" font-weight="600" fill="${C.cy}">with SHARP</text>` : ''}`).join('');
+  return `${lines}${sws}${HG.map((g, i) => smallGpu(g, i)).join('')}
+    <text x="600" y="742" text-anchor="middle" font-size="18" fill="${C.mute}">7.2 Tb/s each way per GPU</text>`;
+}
+function hgxMoves(kind) {
+  const m = [];
+  HG.forEach((g, i) => {
+    const q = HG[(i + 1) % 8], sw = HS[i % 2], e = {x: sw.x + (g.x - sw.x) * .3, y: sw.y + (g.y - sw.y) * .3};
+    if (kind === 'out') m.push({path: [g, sw, q], tok: {c: C.cy, t: '7 MB'}, small: true});
+    if (kind === 'back') m.push({path: [g, sw, q], tok: {c: '#ffffff', t: '7 MB'}, small: true});
+    if (kind === 'in' || kind === 'multi') HS.forEach(s2 => { const f = {x: s2.x + (g.x - s2.x) * .35, y: s2.y + (g.y - s2.y) * .35};
+      m.push(kind === 'in' ? {path: [g, f], tok: {c: C.cy, t: '4 MB'}, small: true} : {path: [f, g], tok: {c: '#ffffff', t: '4 MB'}, small: true}); });
+  });
+  return m;
+}
+function ringMoves(kind) {
+  return RING.map((p, i) => {
+    const q = RING[(i + 1) % 8], e = E(i), f = E((i + 1) % 8);
+    if (kind === 'out') return {path: [p, e, f, q], tok: {c: C.cy, t: '7 MB'}, small: true};
+    if (kind === 'back') return {path: [p, e, f, q], tok: {c: '#ffffff', t: '7 MB'}, small: true};
+    if (kind === 'in') return {path: [p, e], tok: {c: C.cy, t: '8 MB'}, small: true};
+    return {path: [e, p], tok: {c: '#ffffff', t: 'Σ'}, small: true};
+  });
+}
+function m72(kind) {
+  return G72.map((g, i) => { const s = S18[i % 18]; return {path: kind === 'in' ? [g, s] : [s, g], tok: {c: kind === 'in' ? C.cy : '#ffffff', t: ''}, dot: true}; });
+}
+const SUMROWS = [
+  {n: 'Through the CPU', g: 2, w: 264, gain: ''},
+  {n: 'GPUDirect over PCIe', g: 2, w: 130, gain: '1.8x faster'},
+  {n: 'NVL2 \u00b7 NVLink', g: 2, w: 20, gain: '2.8x faster'},
+  {n: 'NVL4 \u00b7 4-way bridge', g: 4, w: 29, gain: '2x the GPUs, a little slower'},
+  {n: 'NVL8 \u00b7 NVSwitch', g: 8, w: 18, gain: '2x the GPUs again, and faster'},
+  {n: 'NVL8 \u00b7 + SHARP', g: 8, w: 11, gain: '1.1x faster'},
+  {n: 'NVL8 \u00b7 + SHARP + overlap', g: 8, w: 3, gain: '1.2x faster'},
+  {n: 'NVL72 \u00b7 SHARP', g: 72, w: 11, gain: '9x the GPUs in the same time'},
+  {n: 'NVL72 \u00b7 + overlap', g: 72, w: 3, gain: '7x faster than the start, 36x the GPUs'}
+];
+const comp = (label, slow) => ({us: COMPUTE, label, kind: 'compute', slow, short: 'GPU working'});
+
+// ---------- the story
+const STEPS = [
+  {title: 'A model is a stack of layers, each a big table of weights', view: 'intro', stage: 1, noClock: true,
+   info: 'An AI model is built from many <strong>layers</strong>, run one after another. Each layer is essentially a large <strong>table of numbers</strong> (its weights), learned in training. Working through a layer means multiplying the input by that table. Large models have so many weights that they do not fit in one GPU\u2019s memory, and one GPU would be too slow anyway, so the work is shared across GPUs.',
+   phases: [{us: 1, slow: 2000, label: 'Layer n of the model is a big table of weights', kind: 'split', moves: [{path: [{x: 165, y: 269}, {x: 350, y: 205}], tok: {c: C.cy, t: 'Layer n'}}]}]},
+  {title: 'Split the table in two', view: 'intro', stage: 2, noClock: true,
+   info: 'Each layer\u2019s table of weights is cut in two. This is called <strong>tensor parallelism</strong>. GPU 1 stores the left half (half A) and GPU 2 the right half (half B). Both GPUs receive the same input, so each one can compute only <strong>half of the answer</strong>.',
+   phases: [{us: 1, slow: 2400, label: 'The table is cut in half; one half is loaded into each GPU', kind: 'split', moves: [{path: [{x: 307, y: 205}, {x: 300, y: 590}], tok: {c: C.cy, t: 'Half A'}, big: true}, {path: [{x: 395, y: 205}, {x: 600, y: 470}, {x: 900, y: 590}], tok: {c: C.cy2, t: 'Half B'}, big: true}]}]},
+  {title: 'Each GPU computes half the answer', view: 'intro', stage: 3, slow: 25, doneTok: true,
+   info: 'Each GPU multiplies the input by its half of the weights. This is the <strong>GPU math</strong>, done in the GPU’s own cores and memory; the CPU is not involved. Each GPU ends up with <strong>half of the answer</strong>, and to get the full answer the two halves must be <strong>added together</strong>. The <strong>adding is done by the GPUs</strong>, not the CPU: each GPU receives the other’s half and adds it to its own, and then both have the full answer and can start the next layer. <strong>The numbers used in this demo:</strong> each GPU’s half of the answer is <strong>8 MB</strong> (4,096 tokens, the words or word pieces being worked on together, × 1,024 numbers per token × 2 bytes per number), and the GPU math takes <strong>40 µs</strong>. Both are round, illustrative numbers of a realistic size, not measurements. They stay the same in every step: as GPUs are added, the model grows with them, so each GPU always has the same amount of math and the same 8 MB to share. That way the only thing that changes from step to step is the network.',
+   phases: [comp('GPU math: input \u00d7 its half of the weights')]},
+  {title: 'Sending the halves through the CPU: two slow trips', view: 'server', slow: 12,
+   info: 'Before GPUs could talk to each other directly, data between them was staged in the CPU’s memory. Each GPU copies its 8 MB <em>up over PCIe</em> into memory, then the other GPU copies it <em>back down over PCIe</em> and adds it to its own result. Each trip crosses a PCIe Gen5 x16 link at about 0.5 Tb/s (63 GB/s) each way: about 127 µs per trip, so two trips plus CPU handling take about <em>264 µs</em>. The GPUs sit idle the whole time: 304 µs per layer, with the GPUs doing math only <em>13%</em> of the time.',
+   phases: [comp('GPU math: input × its half of the weights', 25),
+     {us: 127, short: 'up to memory', label: 'Partial results go up: GPU → PCIe → memory', kind: 'net', moves: [{path: viaCpu1, tok: A, dy: -16}, {path: viaCpu2, tok: B, dy: 16}]},
+     {us: 10, short: 'CPU', label: 'CPU hands each result to the other GPU', kind: 'net'},
+     {us: 127, short: 'down to GPU', label: 'Partial results come down: memory → PCIe → other GPU', kind: 'net', moves: [{path: back1, tok: A, dy: -16}, {path: back2, tok: B, dy: 16}]},
+     {hold: 1300, kind: 'add', label: 'Each GPU adds the other\u2019s half to its own: both now have the full answer'}]},
+  {title: 'GPUDirect: the GPUs send halves over PCIe, skipping the CPU', view: 'server', slow: 12,
+   badge: '<b>NVIDIA enhancement:</b> GPUDirect peer-to-peer · 2011',
+   info: '<strong>GPUDirect peer-to-peer</strong> was introduced so that one GPU can read or write another GPU’s memory directly over PCIe. The CPU’s cores and memory drop out of the path, and only <strong>one trip</strong> is needed: about 130 µs. That is twice as fast, but the GPUs are still limited by the PCIe x16 slot at about <em>0.5 Tb/s each way</em>. 170 µs per layer, GPUs doing math 24% of the time.',
+   phases: [comp('GPU math: input × its half of the weights', 25),
+     {us: 130, short: 'GPU → GPU over PCIe', label: 'Partial results: GPU → PCIe → GPU', kind: 'net', moves: [{path: p2p1, tok: A, dy: -16}, {path: p2p2, tok: B, dy: 16}]},
+     {hold: 1300, kind: 'add', label: 'Each GPU adds the other\u2019s half to its own: both now have the full answer'}]},
+  {title: 'NVL2: NVLink, a direct link 7x faster than PCIe', view: 'nvl2', slow: 12,
+   badge: '<b>NVIDIA enhancement:</b> NVLink · first shipped 2016 · here as a 2-way bridge (NVL2)',
+   info: 'Next, <strong>NVLink</strong> was introduced: a dedicated GPU-to-GPU link. Here two H200 NVL GPUs are joined by a 2-way NVLink bridge (NVLink 4). The bridge carries 18 links of about 200 Gb/s each way: <strong>3.6 Tb/s each way in total, about 7x the PCIe slot</strong>, with no detour through PCIe. The swap takes about 20 µs: 60 µs per layer, GPUs doing math <strong>67%</strong> of the time. This configuration is supported in the Cisco UCS X580p.',
+   phases: [comp('GPU math: input × its half of the weights', 25),
+     {us: 20, short: 'NVLink', label: 'Partial results: GPU → NVLink → GPU', kind: 'net', moves: [{path: nv1, tok: A}, {path: nv2, tok: B}]},
+     {hold: 1300, kind: 'add', label: 'Each GPU adds the other\u2019s half to its own: both now have the full answer'}]},
+  {title: 'NVL4: 4-way GPU bridge', view: 'quad', slow: 120,
+   badge: '4-way NVLink bridge · H200 NVL in Cisco UCS C845A',
+   info: 'The model is now split four ways, so each GPU holds a quarter of every layer. The H200 NVL 4-way bridge (Cisco UCS C845A M8) connects four GPUs directly, with no switch. <strong>Why it is slower than NVL2:</strong> (1) each GPU\u2019s 3.6 Tb/s of NVLink is <em>split across three peers</em>, about 1.2 Tb/s per link, instead of all of it going to one partner; (2) four halves cannot simply be swapped: adding up four partial results takes <em>two rounds</em> (each GPU sends a quarter of its result to each peer to be added, then the sums come back), so each GPU moves about 12 MB instead of 8 MB; (3) each round adds its own start-up delay. The result is about 29 µs of sending instead of 20. The gain is size: twice the GPUs, so a model twice as big, for only a little more waiting. Bridges do not scale much further, because the number of links grows with the square of the number of GPUs.',
+   phases: [comp('GPU math: input × its quarter of the weights', 25),
+     {us: 14.5, short: 'round 1', label: 'Round 1: each GPU sends a quarter of its result to each of 3 peers over thinner links; each peer adds what it receives', kind: 'net', moves: quadMoves(false)},
+     {us: 14.5, short: 'round 2', label: 'Round 2: the added-up quarters go back to every GPU, so all four have the full answer', kind: 'net', moves: quadMoves(true)}]},
+  {title: 'NVL8: NVSwitch, any GPU to any GPU in one hop', view: 'hgx', slow: 350,
+   info: 'The <strong>NVSwitch</strong> gives every GPU its full NVLink bandwidth into the switches and <strong>one-hop</strong> access to any other GPU, instead of splitting links. Shown here is an <strong>HGX B300</strong> server (Supermicro, sold by Cisco): 8 GPUs and <strong>2 NVSwitch chips</strong>, with each GPU sending 9 of its 18 NVLink 5 links to each switch. Each link carries 400 Gb/s each way, so each GPU has <strong>7.2 Tb/s each way in total</strong>. (The earlier HGX H100/H200 generation used 4 NVSwitch chips.) Adding up eight partial results with a ring all-reduce moves about 1.75 times each GPU’s data in <em>two rounds</em>: 7 MB in each round, 14 MB in total through the switches: about 18 µs. Twice the GPUs of NVL4, with faster links, and less waiting: 58 µs per layer.',
+   phases: [comp('GPU math: input × its eighth of the weights', 25),
+     {us: 9, short: 'round 1', label: 'Round 1: pieces of each partial result go out to be added', kind: 'net', hgx: 'out'},
+     {us: 9, short: 'round 2', label: 'Round 2: the added-up pieces come back to every GPU', kind: 'net', hgx: 'back'}]},
+  {title: 'SHARP: the switch does the adding', view: 'hgx', sharp: true, slow: 250,
+   info: '<strong>NVLink SHARP</strong> (Scalable Hierarchical Aggregation and Reduction Protocol) arrived with the third-generation NVSwitch (Hopper, 2022) and is built into the NVSwitch in HGX B300. Arithmetic units inside the switches <strong>add the partial results as they arrive</strong> and multicast the sum back to every GPU. Each GPU sends 8 MB once (half to each switch) instead of 14 MB, so network time drops from 18 to 11 µs; the fixed start-up delay of each exchange does not shrink. With 40 µs of math, the layer goes from 58 to 51 µs. NVIDIA cites up to 50% less all-reduce traffic and up to 20% better tensor-parallel time.',
+   phases: [comp('GPU math: input × its eighth of the weights', 25),
+     {us: 5.5, short: 'send once', label: 'Each GPU sends its partial result once, half to each switch', kind: 'net', hgx: 'in'},
+     {us: 5.5, short: 'sum back', label: 'The switches add them up (Σ) and send the sum to every GPU', kind: 'net', hgx: 'multi', flash: true}]},
+  {title: 'Prior to overlap: GPU math first, then send', view: 'gantt', lanes: [0], slow: 60, noClock: true,
+   info: 'Without overlap, the GPU finishes all of its math for the layer, and only then sends its partial result. On NVSwitch with SHARP that is 40 µs of math followed by about 11 µs of waiting on the network: 51 µs per layer.',
+   phases: [{us: 40, label: 'GPU math for the whole layer', kind: 'gantt'},
+     {us: 11, label: 'Then send and wait for the sum', kind: 'gantt'}]},
+  {title: 'Overlap: start sending before the math is done', view: 'gantt', lanes: [0, 1], staticLanes: [0], slow: 60, noClock: true,
+   info: '<strong>What it is:</strong> software (NVIDIA NCCL, Transformer Engine, Megatron-LM and the AI frameworks) cuts each GPU’s math into chunks. As soon as chunk 1 is done, it is <strong>sent while the GPU computes chunk 2</strong>, and so on. Only the last chunk has to be waited for: here 51 µs per layer becomes about 43 µs. <strong>When it came in:</strong> overlapping gradient traffic with the math has been standard in data-parallel training since about 2017–2019 (Horovod, PyTorch DDP). Overlapping the exchanges <em>inside</em> a layer, as shown here, arrived later, around 2023, in NVIDIA’s Transformer Engine and Megatron-LM, and is used on Hopper, Blackwell and later. Overlap only hides traffic that is <strong>faster than the math</strong>: over PCIe, sending a chunk takes longer than computing one, so it barely helps. That is why the fast scale-up link still matters.',
+   phases: [{us: 10, label: 'Chunk 1 of the math', kind: 'gantt'},
+     {us: 30, label: 'Each finished chunk is sent while the next one is computed', kind: 'gantt'},
+     {us: 10, label: 'Only the last chunk is left to send', kind: 'gantt'}]},
+  {title: 'NVL72: one hop across a whole rack', view: 'nvl72', slow: 250,
+   badge: '<b>GB300 NVL72</b> 2025 · NVLink 5 · CPUs attach over NVLink-C2C, not PCIe',
+   info: 'GB300 NVL72 (2025) puts <strong>72 GPUs in one NVLink domain</strong>: 18 compute trays and 9 switch trays holding 18 NVSwitch chips, joined by a copper backplane. Each GPU has one NVLink 5 link to <strong>each of the 18 switches</strong>, 7.2 Tb/s each way in total, so any GPU is one hop from any other, and SHARP is built in. Combining 72 partial results takes about 11 µs, the same as 8 GPUs in an HGX server: <strong>9x the GPUs in the same time</strong>, 51 µs per layer. The CPU path from the first steps is fixed too: the Grace CPUs connect to their GPUs over coherent <strong>NVLink-C2C</strong> at 900 GB/s instead of PCIe.',
+   phases: [comp('GPU math on all 72 GPUs: input × their slice of the weights', 25),
+     {us: 5.5, short: 'send', label: 'Each GPU sends its partial result to the switches', kind: 'net', m72: 'in'},
+     {us: 5.5, short: 'sum back', label: 'Switches add them up (Σ) and send the sum to every GPU', kind: 'net', m72: 'out', flash: true}]},
+  {title: 'Summary: Gains over time due to scale-up networking', view: 'summary', noClock: true, noside: true,
+   info: 'Each row is one layer: <strong>GPU working</strong> (always 40 µs per GPU in this model) plus <strong>Waiting on network</strong>, the time the GPUs wait while results are sent and added. Read top to bottom: getting the CPU out of the way and adding NVLink cut the waiting the most; NVL4 and NVL8 then grow the domain (bigger models) for about the same wait; SHARP, overlap and NVLink 5 on NVL72 cut it again. NVL72 + overlap assumes the same chunked overlap as the NVL8 overlap step.',
+   phases: [{us: 1, slow: 1200, label: '', kind: 'summary'}]},
+  {title: 'Scale-up inside the rack, scale-out between racks', view: 'twonets', noClock: true,
+   info: 'This is a 144-GPU cluster: two GB300 NVL72 racks (the Cisco and Supermicro reference design). <strong>Scale-up:</strong> inside each rack, all 72 GPUs share one NVLink domain through the NVLink switch trays: 7.2 Tb/s each way per GPU, one hop. That carries the traffic <strong>inside every layer</strong> (tensor and expert parallelism). <strong>Scale-out:</strong> every GPU also has its own ConnectX-8 NIC (N1\u2013N4 on each compute tray) with 800 Gb/s, cabled as 2 \u00d7 400G: one port to <strong>Plane 1</strong> and one to <strong>Plane 2</strong>. The backend is <strong>rail-optimized</strong>: NIC n of every tray connects to the Rail n leaf, so GPU n in one rack reaches GPU n in the other rack through a single leaf; other traffic goes up through the spines. In the reference design that is 8 leaf and 4 spine Nexus 9164E switches. This network carries traffic that happens <strong>less often</strong>: gradient sync once per step, plus pipeline hand-offs, data loading and checkpoints, at about 9x less bandwidth per GPU than NVLink. Not drawn: each tray\u2019s BlueField-3 connects to the <strong>frontend</strong> network (2 leaf, 2 spine Nexus 9364E), and there are separate <strong>storage and management</strong> (VAST storage, Mission Control) and <strong>out-of-band management</strong> networks. Cisco delivers all of these around the NVL72 racks.',
+   phases: [{us: 1, slow: 3500, label: '', kind: 'split', fast: 5},
+     {us: 1, slow: 5000, label: '', kind: 'split', fast: 7, so: true}]}
+];
+
+// ---------- views
+function view(s) {
+  const v = s.view;
+  if (v === 'intro') return server('', s.stage);
+  if (v === 'gantt') return ganttFrame(s);
+  if (v === 'summary') return summaryFrame();
+  if (v === 'twonets') return twoNets();
+  if (v === 'split') return `${matrix()}${gpu(N.g0, 'Gets half A')}${gpu(N.g1, 'Gets half B')}`;
+  if (v === 'server') return server();
+  if (v === 'nvl2') return server(pipe(P.g0R, P.g1L, 60, C.cy, 'NVLink · 3.6 Tb/s each way', 600, 540));
+  if (v === 'quad') {
+    const pairs = [[0, 1], [2, 3], [0, 2], [1, 3], [0, 3], [1, 2]];
+    return `${pairs.map(([a, b]) => pipe(QUAD[a], QUAD[b], 20, C.cy, '', 0, 0)).join('')}
+      <rect x="490" y="356" width="220" height="36" rx="18" fill="#061226" stroke="${C.cy}"/><text x="600" y="381" text-anchor="middle" font-size="20" font-weight="600" fill="${C.cy}">each link ≈ 1.2 Tb/s</text>
+      ${QUAD.map((p, i) => smallGpu(p, i)).join('')}`;
+  }
+  if (v === 'hgx') return hgxView(s);
+  if (v === 'ring') return `${RING.map(p => pipe(p, SWC, 30, C.cy, '', 0, 0)).join('')}
+    <rect id="swbox" x="455" y="305" width="290" height="110" rx="18" fill="#123a66" stroke="${C.cy}" stroke-width="2"/>
+    <text x="600" y="${s.sharp ? 352 : 370}" text-anchor="middle" font-size="28" font-weight="800" fill="${C.ink}">NVSwitch</text>
+    ${s.sharp ? `<text x="600" y="388" text-anchor="middle" font-size="20" font-weight="600" fill="${C.cy}">with SHARP</text>` : ''}
+    <text id="sigma" x="600" y="382" text-anchor="middle" font-size="64" font-weight="800" fill="#00131f" opacity="0">Σ</text>
+    <text x="600" y="455" text-anchor="middle" font-size="17" fill="${C.mute}">3.6 Tb/s each way per GPU</text>
+    ${RING.map((p, i) => smallGpu(p, i)).join('')}`;
+  // nvl72
+  const fan = S18.map(sw => `<line x1="${G72[1].x + 40}" y1="${G72[1].y}" x2="${sw.x - 45}" y2="${sw.y}" stroke="${C.cy}" stroke-opacity=".55" stroke-width="1.5"/>`).join('')
+    + S18.map(sw => `<line x1="${G72[71].x - 40}" y1="${G72[71].y}" x2="${sw.x + 45}" y2="${sw.y}" stroke="${C.cy2}" stroke-opacity=".45" stroke-width="1.5"/>`).join('');
+  return `${fan}
+    ${S18.map((sw, j) => `<rect class="sw18" x="${sw.x - 45}" y="${sw.y - 20}" width="90" height="40" rx="8" fill="#123a66" stroke="${C.cy}" stroke-width="1.5"/><text class="sig18" x="${sw.x}" y="${sw.y + 7}" text-anchor="middle" font-size="18" font-weight="700" fill="${C.ink}">NVS ${j + 1}</text>`).join('')}
+    ${[0, 1].map(side => Array.from({length: 9}, (_, r) => `<rect x="${(side ? 940 : 150) - 54}" y="${70 + r * 66 - 17}" width="${110 + 108}" height="${33 + 34}" rx="8" fill="none" stroke="${C.mute}" stroke-opacity=".22"/>`).join('')).join('')}
+    ${Array.from({length: 9}, (_, r) => `<rect x="${545 - 52}" y="${95 + r * 62 - 26}" width="${110 + 104}" height="52" rx="8" fill="none" stroke="${C.mute}" stroke-opacity=".22"/>`).join('')}
+    ${G72.map((g, i) => smallGpu(g, i, 92, 24, 0)).join('')}
+    <text x="205" y="672" text-anchor="middle" font-size="18" fill="${C.mute}">36 GPUs (9 compute trays)</text>
+    <text x="995" y="672" text-anchor="middle" font-size="18" fill="${C.mute}">36 GPUs (9 compute trays)</text>
+    <text x="600" y="672" text-anchor="middle" font-size="18" fill="${C.mute}">18 NVSwitch chips (9 trays)</text>
+    <text x="600" y="712" text-anchor="middle" font-size="17" fill="${C.cy}">Each GPU has a link to all 18 switches</text>`;
+}
+
+// ---------- engine
+const svg = document.getElementById('svg');
+let run_logged = -1;
+const logEl = document.getElementById('log');
+function logLine(text, cls, html) {
+  const ol = document.getElementById('steps');
+  ol.querySelectorAll('li').forEach(li => li.classList.remove('now'));
+  if (!text && !html) return;
+  const li = document.createElement('li'); li.className = cls || 'now';
+  li.innerHTML = html || ((cls === 'sum' || STEPS[cur].noClock ? '' : '<b></b>') + esc(text));
+  ol.appendChild(li); lastLi = li;
+}
+function _oldLog(text, cls, at) {
+  logEl.querySelectorAll('li').forEach(li => li.classList.remove('now'));
+  if (!text) return;
+  const li = document.createElement('li'); li.className = cls || 'now';
+  li.innerHTML = (at != null ? '<b></b>' : '') + esc(text);
+  logEl.appendChild(li); lastLi = li;
+}
+let lastLi = null;
+const fmt = v => `${v < 20 && v % 1 ? v.toFixed(1) : Math.round(v)} µs`;
+const clk = document.getElementById('clk'), phaseEl = document.getElementById('phase'), slowEl = document.getElementById('slow');
+const badgeEl = document.getElementById('badge'), clockEl = document.getElementById('clock');
+let cur = 0, run = null, paused = false;
+
+function polyPoint(path, u) {
+  const segs = []; let L = 0;
+  for (let k = 1; k < path.length; k++) { const d = Math.hypot(path[k].x - path[k - 1].x, path[k].y - path[k - 1].y); segs.push(d); L += d; }
+  let d = u * L, k = 0; while (k < segs.length - 1 && d > segs[k]) { d -= segs[k]; k++; }
+  const a = path[k], b = path[k + 1], t = segs[k] ? d / segs[k] : 0;
+  return {x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t};
+}
+function setGpus(state) {
+  svg.querySelectorAll('.gbody').forEach(r => {
+    r.setAttribute('fill', state === 'compute' ? '#0a5f86' : state === 'wait' ? '#3a1f2a' : C.box);
+    r.setAttribute('stroke', state === 'compute' ? C.cy : state === 'wait' ? C.wait : C.line);
+  });
+}
+function tokenSvg(m, p) {
+  if (m.dot) return `<rect x="${p.x - 9}" y="${p.y - 6}" width="18" height="12" rx="3" fill="${m.tok.c}"/>`;
+  const w = m.big ? 150 : m.small ? 62 : 112, h = m.big ? 46 : m.small ? 30 : 40;
+  return `<g transform="translate(${p.x},${p.y + (m.dy || 0)})"><rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" rx="8" fill="${m.tok.c}"/>
+    <text y="${m.big ? 8 : 7}" text-anchor="middle" font-size="${m.big ? 22 : m.small ? 16 : 18}" font-weight="700" fill="#00131f">${esc(m.tok.t)}</text></g>`;
+}
+function modelView() {
+  const names = ['Layer 1', 'Layer 2', 'Layer 3', 'Layer 4', 'Layer 5', '\u22ee', 'Layer 80'];
+  const bars = names.map((n, i) => {
+    const y = 110 + i * 86;
+    if (n === '\u22ee') return `<text x="290" y="${y + 38}" text-anchor="middle" font-size="40" fill="${C.mute}">${n}</text>`;
+    const hi = i === 2;
+    return `<rect x="90" y="${y}" width="400" height="64" rx="12" fill="${hi ? '#0a5f86' : C.box}" stroke="${hi ? C.cy : C.line}" stroke-width="2"/>
+      <text x="290" y="${y + 41}" text-anchor="middle" font-size="26" font-weight="700" fill="${C.ink}">${n}</text>`;
+  }).join('');
+  let g = '';
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) g += `<rect x="${620 + c * 62}" y="${170 + r * 58}" width="56" height="52" rx="4" fill="#0a5f86" stroke="${C.cy}" stroke-opacity=".6"/>`;
+  return `<text x="290" y="80" text-anchor="middle" font-size="28" font-weight="800" fill="${C.ink}">A model</text>${bars}
+    <text x="865" y="140" text-anchor="middle" font-size="28" font-weight="800" fill="${C.ink}">One layer: a big table of weights</text>
+    <g id="grid" opacity=".12">${g}</g>
+    <text x="865" y="660" text-anchor="middle" font-size="22" fill="${C.mute}">millions of numbers, learned in training</text>`;
+}
+function intro(stage) {
+  const names = ['Layer 1', 'Layer 2', 'Layer 3', 'Layer 4', '\u22ee', 'Layer 80'];
+  const bars = names.map((n, i) => {
+    const y = 128 + i * 56;
+    if (n === '\u22ee') return `<text x="170" y="${y + 32}" text-anchor="middle" font-size="30" fill="${C.mute}">${n}</text>`;
+    const hi = i === 2;
+    return `<rect x="70" y="${y}" width="200" height="44" rx="9" fill="${hi ? '#0a5f86' : C.box}" stroke="${hi ? C.cy : C.line}" stroke-width="2"/>
+      <text x="170" y="${y + 29}" text-anchor="middle" font-size="19" font-weight="700" fill="${C.ink}">${n}</text>`;
+  }).join('');
+  let g = '';
+  for (let r = 0; r < 5; r++) for (let c = 0; c < 8; c++) {
+    const left = c < 4, split = stage >= 2;
+    g += `<rect x="${420 + c * 50 + (split && !left ? 12 : 0)}" y="${100 + r * 40}" width="44" height="34" rx="4" fill="${split ? (left ? '#0a5f86' : '#2c6b85') : '#0a5f86'}" stroke="${split && !left ? C.cy2 : C.cy}" stroke-opacity=".6"/>`;
+  }
+  return `<text x="170" y="108" text-anchor="middle" font-size="22" font-weight="800" fill="${C.ink}">A model</text>${bars}
+    <path d="M272 262 C 340 262, 360 190, 410 190" fill="none" stroke="${C.cy}" stroke-width="2" stroke-dasharray="5 5"/>
+    <text x="616" y="80" text-anchor="middle" font-size="22" font-weight="800" fill="${C.ink}">Layer 3: a big table of weights</text>
+    <g id="grid" opacity="${stage === 1 ? .12 : stage === 3 ? .35 : 1}">${g}</g>
+    ${stage >= 2 ? `<text x="516" y="320" text-anchor="middle" font-size="20" font-weight="700" fill="${C.cy}">Half A</text><text x="728" y="320" text-anchor="middle" font-size="20" font-weight="700" fill="${C.cy2}">Half B</text>` : ''}
+    ${gpu(N.g0, stage === 3 ? 'Holds half A' : '')}${gpu(N.g1, stage === 3 ? 'Holds half B' : '')}
+    ${stage === 2 ? `<text class="reveal" opacity="0" x="300" y="616" text-anchor="middle" font-size="18" fill="${C.mute}">Holds half A</text><text class="reveal" opacity="0" x="900" y="616" text-anchor="middle" font-size="18" fill="${C.mute}">Holds half B</text>` : ''}`;
+}
+const GX = 360, GW = 780, GMAX = 60, gx = us => GX + GW * us / GMAX;
+const LANES = [
+  {y: 170, t: 'NVSwitch + SHARP, one after the other', math: [[0, 40]], send: [[40, 51]], end: 51},
+  {y: 420, t: 'NVSwitch + SHARP, overlapped', math: [[0, 10], [10, 20], [20, 30], [30, 40]], send: [[10, 12.75], [20, 22.75], [30, 32.75], [40, 42.75]], end: 43}
+];
+function ganttFrame(s) {
+  const ticks = [0, 20, 40, 60].map(v => `<line x1="${gx(v)}" y1="150" x2="${gx(v)}" y2="610" stroke="${C.line}" stroke-dasharray="3 6"/><text x="${gx(v)}" y="640" text-anchor="middle" font-size="16" fill="${C.mute}">${v} µs</text>`).join('');
+  return ticks + (s.lanes || [0, 1]).map(k => LANES[k]).map(l => `<text x="60" y="${l.y + 20}" font-size="22" font-weight="800" fill="${C.ink}">${esc(l.t)}</text>
+    <text x="${GX - 14}" y="${l.y + 72}" text-anchor="end" font-size="17" fill="${C.mute}">GPU working</text>
+    <text x="${GX - 14}" y="${l.y + 122}" text-anchor="end" font-size="17" fill="${C.mute}">On the network</text>
+    <rect x="${GX}" y="${l.y + 48}" width="${GW}" height="36" rx="6" fill="#0e2140"/><rect x="${GX}" y="${l.y + 98}" width="${GW}" height="36" rx="6" fill="#0e2140"/>`).join('') + '<g id="gbars"></g>';
+}
+function drawGantt(now) {
+  const g = document.getElementById('gbars'); if (!g) return;
+  const s = STEPS[cur], st = s.staticLanes || [];
+  g.innerHTML = (s.lanes || [0, 1]).map(k => {
+    const l = LANES[k], tnow = st.includes(k) ? 999 : now;
+    const seg = (a, b, y, c) => { const e = Math.min(b, tnow); return e > a ? `<rect x="${gx(a) + 1}" y="${y}" width="${Math.max(0, gx(e) - gx(a) - 2)}" height="36" rx="5" fill="${c}"/>` : ''; };
+    return l.math.map(([a, b]) => seg(a, b, l.y + 48, C.cy)).join('') + l.send.map(([a, b]) => seg(a, b, l.y + 98, C.wait)).join('')
+      + (tnow >= l.end ? `<text x="${gx(l.end) + 14}" y="${l.y + 78}" font-size="26" font-weight="800" fill="${C.ink}">${l.end} µs</text>` : '');
+  }).join('');
+}
+function summaryFrame() {
+  const first = SUMROWS[0], lastR = SUMROWS[SUMROWS.length - 1];
+  const head = `<text x="40" y="48" font-size="26" font-weight="800" fill="${C.ink}">Per layer: ${40 + first.w} µs \u2192 ${40 + lastR.w} µs</text>
+    <text x="40" y="80" font-size="18" fill="${C.mute}">while the domain grows from 2 to 72 GPUs</text>
+    <rect x="760" y="34" width="18" height="18" rx="4" fill="${C.cy}"/><text x="786" y="49" font-size="16" fill="${C.mute}">GPU working</text>
+    <rect x="910" y="34" width="18" height="18" rx="4" fill="${C.wait}"/><text x="936" y="49" font-size="16" fill="${C.mute}">Waiting on network</text>`;
+  return head + SUMROWS.map((r, i) => {
+    const y = 112 + i * 70;
+    return `<text x="40" y="${y + 22}" font-size="19" font-weight="700" fill="${C.ink}">${esc(r.n)}</text>
+      <text x="40" y="${y + 46}" font-size="15" fill="${C.mute}">${r.g} GPUs</text>
+      <rect x="330" y="${y + 6}" width="500" height="36" rx="6" fill="#0e2140"/>`;
+  }).join('') + '<g id="sbars"></g>';
+}
+function drawSummary(u) {
+  const g = document.getElementById('sbars'); if (!g) return;
+  const N = SUMROWS.length, sc = 500 / 304;
+  g.innerHTML = SUMROWS.map((r, i) => {
+    const p = Math.max(0, Math.min(1, u * N - i)); if (!p) return '';
+    const y = 112 + i * 70, tot = 40 + r.w, mp = Math.round(100 * 40 / tot);
+    const mw = 40 * sc * Math.min(1, p * tot / 40), ww = Math.max(0, (p * tot - 40)) * sc;
+    return `<rect x="330" y="${y + 6}" width="${mw}" height="36" rx="5" fill="${C.cy}"/>
+      ${ww > 0 ? `<rect x="${330 + 40 * sc}" y="${y + 6}" width="${ww}" height="36" rx="5" fill="${C.wait}"/>` : ''}
+      ${p >= 1 ? `<text x="${330 + tot * sc + 12}" y="${y + 30}" font-size="20" font-weight="800" fill="${C.ink}">${tot} µs</text>
+      
+      ${r.gain ? `<text x="1180" y="${y + 30}" text-anchor="end" font-size="17" fill="${C.mute}">${esc(r.gain)}</text>` : ''}` : ''}`;
+  }).join('');
+}
+const RAILC = ['#4f8cff', '#f2a33a', '#00b6f1', '#2fbf71'];
+const PL = [0, 1].map(p => ({x0: p ? 630 : 60, sp: [p ? 790 : 220, p ? 980 : 410].map(x => ({x, y: 70})), lf: [0, 1, 2, 3].map(k => ({x: (p ? 630 : 60) + 75 + k * 120, y: 200}))}));
+const NICY = 432, GPUY = 505, BANDY = 615, GH = [[24, -36], [12, -18]];
+const RKS = [0, 1].map(r => { const x0 = r ? 630 : 60; return {x0, nic: [0, 1, 2, 3].map(k => ({x: x0 + 85 + k * 115, y: NICY})), gpu: [0, 1, 2, 3].map(k => ({x: x0 + 85 + k * 115, y: GPUY})), band: {x: x0 + 255, y: BANDY}}; });
+function twoNets() {
+  const box = (x, y, w, h, c, label, fs = 16, fill = '#10264a') => `<rect x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" rx="8" fill="${fill}" stroke="${c}" stroke-width="2"/><text x="${x}" y="${y + fs * 0.36}" text-anchor="middle" font-size="${fs}" font-weight="700" fill="${C.ink}">${label}</text>`;
+  let so = '<g class="so" opacity=".15">';
+  PL.forEach((p, pi) => {
+    so += `<rect x="${p.x0}" y="22" width="510" height="230" rx="14" fill="none" stroke="${C.line}" stroke-dasharray="5 7"/>
+      <text x="${p.x0 + 16}" y="46" font-size="16" font-weight="700" fill="${C.mute}">Plane ${pi + 1}</text>`;
+    p.sp.forEach(s => p.lf.forEach(l => { so += `<line x1="${s.x}" y1="${s.y + 18}" x2="${l.x}" y2="${l.y - 18}" stroke="${C.pci}" stroke-opacity=".35"/>`; }));
+  });
+  RKS.forEach(rk => rk.nic.forEach((n, k) => PL.forEach(p => { const l = p.lf[k];
+    GH.forEach(([dx, dy]) => { so += `<line x1="${n.x + dx}" y1="${n.y - 16 + dy}" x2="${l.x}" y2="${l.y + 18}" stroke="${RAILC[k]}" stroke-opacity=".22" stroke-width="1.2"/>`; });
+    so += `<line x1="${n.x}" y1="${n.y - 16}" x2="${l.x}" y2="${l.y + 18}" stroke="${RAILC[k]}" stroke-opacity=".55" stroke-width="1.6"/>`; })));
+  PL.forEach(p => { p.sp.forEach(s => { so += box(s.x, s.y, 120, 36, C.pci, 'Spine', 16, '#1a2a44'); }); p.lf.forEach((l, k) => { so += box(l.x, l.y, 96, 36, RAILC[k], `Rail ${k + 1}`, 15, '#1a2a44'); }); });
+  so += '</g>';
+  let racks = '';
+  RKS.forEach((rk, r) => {
+    racks += `<rect x="${rk.x0}" y="326" width="510" height="349" rx="14" fill="#0b1c38" stroke="${C.line}" stroke-width="2"/>
+      <text x="${rk.x0 + 16}" y="350" font-size="17" font-weight="800" fill="${C.ink}">NVL72-${r + 1}</text>`;
+    GH.forEach(([dx, dy], g) => { racks += `<rect x="${rk.x0 + 22 + dx}" y="${405 + dy}" width="440" height="140" rx="10" fill="#0b1c38" stroke="${C.mute}" stroke-opacity="${g ? .45 : .3}" stroke-dasharray="4 5"/>`; });
+    racks += `<text x="${rk.x0 + 22 + 24 + 10}" y="${405 - 36 + 13}" font-size="12" fill="${C.mute}">Tray 18</text>
+      <text x="${rk.x0 + 22 + 12 + 10}" y="${405 - 18 + 13}" font-size="13" fill="${C.mute}">⋯</text>
+      <rect x="${rk.x0 + 22}" y="405" width="440" height="140" rx="10" fill="#0b1c38" stroke="${C.mute}" stroke-opacity=".6" stroke-dasharray="4 5"/>
+      <text x="${rk.x0 + 454}" y="538" text-anchor="end" font-size="13" fill="${C.mute}">Tray 1</text>
+      <rect class="nvband" x="${rk.x0 + 40}" y="${BANDY - 25}" width="430" height="50" rx="10" fill="#123a66" stroke="${C.cy}" stroke-width="2"/>
+      <text x="${rk.band.x}" y="${BANDY + 6}" text-anchor="middle" font-size="16" font-weight="700" fill="${C.ink}">NVLink switch trays · 72 GPUs, one hop</text>`;
+    rk.gpu.forEach((g, k) => { racks += `<line x1="${g.x}" y1="${g.y + 18}" x2="${g.x}" y2="${BANDY - 25}" stroke="${C.cy}" stroke-width="3" stroke-opacity=".6"/><line x1="${g.x}" y1="${rk.nic[k].y + 16}" x2="${g.x}" y2="${g.y - 18}" stroke="${RAILC[k]}" stroke-width="2"/>`; });
+    rk.nic.forEach((n, k) => { racks += box(n.x, n.y, 70, 32, RAILC[k], `N${k + 1}`, 15); });
+    rk.gpu.forEach((g, k) => { racks += `<rect class="gbody" x="${g.x - 38}" y="${g.y - 18}" width="76" height="36" rx="8" fill="${C.box}" stroke="${C.line}" stroke-width="2"/><text x="${g.x}" y="${g.y + 6}" text-anchor="middle" font-size="16" font-weight="800" fill="${C.ink}">GPU ${k + 1}</text>`; });
+  });
+  const caps = `<g class="cap1" opacity="0"><text x="600" y="712" text-anchor="middle" font-size="19" fill="${C.ink}"><tspan font-weight="800" fill="${C.cy}">Scale-up (NVLink):</tspan> inside every layer, constantly · 7.2 Tb/s per GPU · one hop</text></g>
+    <g class="cap2" opacity="0"><rect x="215" y="276" width="770" height="38" rx="10" fill="#061226" stroke="${C.pci}" stroke-opacity=".6"/><text x="600" y="301" text-anchor="middle" font-size="19" fill="${C.ink}"><tspan font-weight="800" fill="${C.pci}">Scale-out (Ethernet):</tspan> less often, between racks · 800 Gb/s per GPU</text></g>`;
+  return so + racks + caps;
+}
+const SU_PATHS = [];
+RKS.forEach(rk => rk.gpu.forEach((g, k) => { const o = rk.gpu[(k + 2) % 4]; SU_PATHS.push([g, {x: g.x, y: BANDY}, {x: o.x, y: BANDY}, o]); SU_PATHS.push([o, {x: o.x, y: BANDY}, {x: rk.band.x + (k - 1.5) * 60, y: BANDY}]); }));
+const SO_PATHS = [];
+[0, 1, 2, 3].forEach(k => [0, 1].forEach(p => { const a = RKS[p], b = RKS[1 - p], l = PL[p].lf[k];
+  SO_PATHS.push({k, path: [a.gpu[k], a.nic[k], l, b.nic[k], b.gpu[k]]}); }));
+function twoNetMoves(ph, u) {
+  const m = [], uu = (u * (ph.fast || 6)) % 1;
+  SU_PATHS.forEach((p, i) => m.push({path: p, tok: {c: C.cy, t: ''}, dot: true, u: (uu + i * 0.11) % 1}));
+  if (ph.so) SO_PATHS.forEach(s => m.push({path: s.path, so: true, c: RAILC[s.k], u: Math.min(1, u * 1.05)}));
+  return m;
+}
+function restTokens(s) {
+  if (!s.doneTok) return '';
+  return tokenSvg({tok: A}, {x: 300, y: 690}) + tokenSvg({tok: B}, {x: 900, y: 690})
+    ;
+}
+function render() {
+  const s = STEPS[cur];
+  document.getElementById('title').textContent = s.title;
+  document.getElementById('infoText').innerHTML = s.info;
+  badgeEl.hidden = true;
+  clockEl.style.visibility = s.noClock ? 'hidden' : 'visible';
+  svg.innerHTML = view(s) + '<g id="toks"></g><g id="rest"></g>';
+  clk.textContent = ''; phaseEl.textContent = ''; document.getElementById('steps').innerHTML = ''; lastLi = null;
+  document.getElementById('stage').classList.add('noside');
+  if (s.view === 'summary') drawSummary(0);
+  document.querySelector('.lg').style.visibility = (s.view === 'summary' || s.view === 'twonets') ? 'hidden' : 'visible';
+  if (s.view === 'gantt') drawGantt(0);
+  slowEl.hidden = true; run_logged = -1; document.getElementById('tl').innerHTML = '';
+  setGpus('idle');
+  run = s.phases.length ? {pi: 0, t: 0, total: 0, done: false, started: false} : null;
+}
+const TLMAX = 310;
+const hasTL = s => !s.noClock;
+const stepTotal = s => s.phases.reduce((a, p) => a + (p.hold ? 0 : p.us), 0);
+function drawTL(s, r, shownTotal, done) {
+  const el = document.getElementById('tl'); if (!el) return;
+  if (!hasTL(s) || !r || !r.started) { el.innerHTML = ''; return; }
+  let x = 0, segs = '', labs = '';
+  const trackPx = Math.max(200, el.clientWidth - 120);
+  s.phases.forEach((p, i) => {
+    if (p.hold) return;
+    if (i > r.pi && !done) return;
+    const dur = (i < r.pi || done) ? p.us : Math.min(r.t, p.us);
+    const L = x / TLMAX * 100, W = dur / TLMAX * 100;
+    segs += `<div class="seg" style="left:${L}%;width:${W}%;background:${p.kind === 'compute' ? 'var(--cy)' : 'var(--wait)'}"></div>`;
+    if (i < r.pi || done) {
+      const px = W / 100 * trackPx, tm = `${p.us < 20 && p.us % 1 ? p.us.toFixed(1) : Math.round(p.us)} µs`, full = `${p.short || ''} ${tm}`;
+      const txt = px >= full.length * 7.2 ? full : px >= tm.length * 7.2 ? tm : '';
+      if (txt) labs += `<div class="lab" style="left:${L}%">${esc(txt)}</div>`;
+    }
+    x += dur;
+  });
+  let ghost = '';
+  for (let k = cur - 1; k >= 0; k--) if (hasTL(STEPS[k]) && STEPS[k].phases.length > 1) { const pt = stepTotal(STEPS[k]); ghost = `<div class="ghost" style="left:${pt / TLMAX * 100}%"><span>previous step: ${Math.round(pt)} µs</span></div>`; break; }
+  if (s.phases.length < 2) ghost = '';
+  const math = s.phases.filter(p => p.kind === 'compute').reduce((a, p) => a + p.us, 0);
+  el.innerHTML = `<div class="track">${segs}${labs}${ghost}</div>` + (done && s.phases.length > 1 ? `<div class="tot">${Math.round(shownTotal)} µs</div>` : '');
+}
+let last = performance.now();
+function tick(now) {
+  const dt = Math.min(60, now - last); last = now;
+  const s = STEPS[cur];
+  if (run && run.started && !run.done && !paused) {
+    const ph = s.phases[run.pi], sl = ph.slow || s.slow;
+    if (ph.hold) run.h = (run.h || 0) + dt; else run.t += dt / sl;
+    const u = ph.hold ? Math.min(1, run.h / ph.hold) : Math.min(1, run.t / ph.us), shown = run.total + (ph.hold ? 0 : Math.min(run.t, ph.us));
+    if (!s.noClock) { clk.textContent = `${shown < 20 ? shown.toFixed(1) : Math.round(shown)} µs`;  }
+    if (run_logged !== run.pi) { run_logged = run.pi; logLine(ph.label, 'now'); }
+    if (ph.kind !== 'split') setGpus(ph.kind === 'compute' || ph.kind === 'add' ? 'compute' : 'wait');
+    if (ph.kind === 'add') svg.querySelectorAll('.gsub').forEach(g => { g.textContent = 'A + B = full answer'; g.setAttribute('fill', '#ffffff'); });
+    drawTL(s, run, shown, false);
+    if (s.view === 'gantt') drawGantt(shown);
+    if (s.view === 'summary') drawSummary(u);
+    let uu = u, moves = ph.hgx ? hgxMoves(ph.hgx) : ph.ring ? ringMoves(ph.ring) : ph.m72 ? m72(ph.m72) : (ph.moves || []), fl = !!ph.flash;
+    if (ph.overlap) { const c = u * 6, k = Math.floor(Math.min(c, 5.999)); uu = c - k; moves = m72(k % 2 ? 'out' : 'in'); fl = k % 2 === 1; }
+    if (s.view === 'twonets') {
+      moves = twoNetMoves(ph, u);
+      if (ph.so) svg.querySelectorAll('.so, .cap2').forEach(e => e.setAttribute('opacity', '1'));
+      svg.querySelectorAll('.cap1').forEach(e => e.setAttribute('opacity', '1'));
+    }
+    document.getElementById('toks').innerHTML = moves.map(m => m.so ? `<rect x="${polyPoint(m.path, m.u).x - 13}" y="${polyPoint(m.path, m.u).y - 9}" width="26" height="18" rx="4" fill="${m.c}" stroke="#061226" stroke-width="2"/>` : tokenSvg(m, polyPoint(m.path, m.u ?? uu))).join('');
+    const sw = document.getElementById('swbox'); if (sw) sw.setAttribute('fill', fl ? C.cy : '#123a66');
+    const sg = document.getElementById('sigma'); if (sg) sg.setAttribute('opacity', fl ? '1' : '0');
+    svg.querySelectorAll('.sw18').forEach(r => r.setAttribute('fill', fl ? C.cy : '#123a66'));
+    svg.querySelectorAll('.hsw').forEach(r => r.setAttribute('fill', fl ? C.cy : '#123a66'));
+    svg.querySelectorAll('.hswt').forEach((r, k) => { r.textContent = fl ? '\u03a3' : `NVSwitch ${k + 1}`; });
+    svg.querySelectorAll('.sig18').forEach((r, j) => { r.textContent = fl ? 'Σ' : `NVS ${j + 1}`; });
+    if (u >= 1) {
+      if (lastLi && lastLi.querySelector('b')) { if (ph.hold) lastLi.querySelector('b').remove(); else lastLi.querySelector('b').textContent = fmt(ph.us); }
+      run.total += ph.hold ? 0 : ph.us; run.pi++; run.t = 0; run.h = 0;
+      if (run.pi >= s.phases.length) {
+        run.done = true; document.getElementById('toks').innerHTML = '';
+        setGpus('idle');
+        if (sw) sw.setAttribute('fill', '#123a66'); if (sg) sg.setAttribute('opacity', '0');
+        svg.querySelectorAll('.sw18').forEach(r => r.setAttribute('fill', '#123a66'));
+        svg.querySelectorAll('.hsw').forEach(r => r.setAttribute('fill', '#123a66'));
+        svg.querySelectorAll('.hswt').forEach((r, k) => { r.textContent = `NVSwitch ${k + 1}`; });
+        svg.querySelectorAll('.sig18').forEach((r, j) => { r.textContent = `NVS ${j + 1}`; });
+        document.getElementById('rest').innerHTML = restTokens(s);
+        if (s.view === 'split') svg.querySelectorAll('#mat rect').forEach(r => r.setAttribute('opacity', '.35'));
+        if (s.view === 'intro' && s.stage === 1) { const g = document.getElementById('grid'); if (g) g.setAttribute('opacity', '1'); }
+        if (s.view === 'gantt') drawGantt(run.total);
+        if (s.view === 'summary') drawSummary(1);
+        if (s.view === 'twonets') svg.querySelectorAll('.so, .cap1, .cap2').forEach(e => e.setAttribute('opacity', '1'));
+        svg.querySelectorAll('.reveal').forEach(r => r.setAttribute('opacity', '1'));
+        if (s.phases.some(p => p.kind === 'add')) svg.querySelectorAll('.gsub').forEach(g => { g.textContent = 'A + B = full answer'; g.setAttribute('fill', C.cy); });
+        drawTL(s, run, run.total, true);
+        if (!s.noClock) {
+          const math = s.phases.filter(p => p.kind === 'compute').reduce((a, p) => a + p.us, 0);
+          clk.textContent = `${Math.round(run.total)} µs`;
+          const mp = Math.round(100 * math / run.total);
+          if (s.phases.length > 1) logLine('', 'sum', `${Math.round(run.total)} µs per layer<br>${mp}% GPU math · <i>${100 - mp}% sending</i>`);
+          else logLine('Each GPU now has half the answer (8 MB)', 'sum');
+        }
+      }
+    }
+  }
+  requestAnimationFrame(tick);
+}
+
+// ---------- controls
+const infoEl = document.getElementById('info'), bInfo = document.getElementById('bInfo');
+const toggleInfo = () => { infoEl.hidden = !infoEl.hidden; bInfo.setAttribute('aria-expanded', String(!infoEl.hidden)); };
+bInfo.onclick = toggleInfo;
+document.getElementById('stage').addEventListener('click', e => { if (e.target.closest('#info')) return; window.focus(); advance(); });
+const play = () => { if (run && !run.started) { run.started = true; paused = false; return true; } return false; };
+const advance = () => { if (!play()) go(1); };
+const replay = () => { render(); play(); };
+const go = d => { const n = Math.max(0, Math.min(STEPS.length - 1, cur + d)); if (n !== cur) { cur = n; render(); } };
+addEventListener('keydown', e => {
+  if (e.key === 'ArrowRight' || e.key === 'PageDown') advance();
+  else if (e.key === 'ArrowLeft' || e.key === 'PageUp') go(-1);
+  else if (e.key === 'r' || e.key === 'R') replay();
+  else if (e.key === ' ') { e.preventDefault(); if (!play()) paused = !paused; }
+  else if (e.key === 'i' || e.key === 'I') toggleInfo();
+  else if (e.key === 'Escape' && !infoEl.hidden) toggleInfo();
+});
+render(); requestAnimationFrame(tick);
+}
+</script>
+
+</body>
+</html>
